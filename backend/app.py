@@ -2,9 +2,11 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import psycopg
 from flask import Flask, jsonify, request
 
 import calculations as calc
+import db
 
 DIST = Path(__file__).parent.parent / "frontend" / "dist"
 INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
@@ -19,6 +21,13 @@ class BadInput(Exception):
 @app.errorhandler(BadInput)
 def handle_bad_input(error):
     return jsonify(error=str(error)), 400
+
+
+@app.errorhandler(db.NotSetUp)
+@app.errorhandler(psycopg.Error)
+def handle_database_problem(error):
+    app.logger.error("Database problem: %r", error)
+    return jsonify(error="Saving is not available right now. Your plan still works without it."), 503
 
 
 # ---------- Input checks ----------
@@ -108,6 +117,49 @@ def what_if():
     after = calc.split_money(profile, pay)["after"]
     score = calc.estimate_score(after, months)["score"]
     return jsonify(score=score, cost=calc.loan_cost(score, amount, years))
+
+
+# ---------- Saved plans ----------
+def read_checkin(body):
+    """The three things we store: score, extra cost and the details typed in."""
+    profile = read_profile(body)
+    amount, years = read_loan(body)
+    score = calc.estimate_score(profile)["score"]
+    extra = calc.loan_cost(score, amount, years)["extra_total"]
+    return score, extra, {"profile": profile, "loan": {"amount": amount, "years": years}}
+
+
+def reply_with(plan, status=200):
+    if not plan:
+        return jsonify(error="This plan link does not work. It may have been deleted."), 404
+    return jsonify(plan), status
+
+
+@app.get("/api/wake")
+def wake():
+    """Called when the page opens, so the database is ready before the user saves."""
+    with db.connect():
+        return jsonify(ready=True)
+
+
+@app.post("/api/plans")
+def create_plan():
+    return reply_with(db.create_plan(*read_checkin(read_body())), 201)
+
+
+@app.get("/api/plans/<code>")
+def saved_plan(code):
+    return reply_with(db.get_plan(code))
+
+
+@app.post("/api/plans/<code>/checkins")
+def update_plan(code):
+    return reply_with(db.update_plan(code, *read_checkin(read_body())), 201)
+
+
+@app.delete("/api/plans/<code>")
+def delete_plan(code):
+    return reply_with(db.delete_plan(code) and {"deleted": True})
 
 
 @app.get("/")
