@@ -7,7 +7,12 @@ factors known to affect a score, so every result here is an ESTIMATE.
 import calendar
 from datetime import date, timedelta
 
-START_SCORE = 850
+# A score runs from 300 to 900, so there are 600 points to share out.
+# We share them using the approximate weights many Indian lenders publish:
+#   payment history 35% = 210   card usage 30% = 180   credit history 15% = 90
+#   applications 10% = 60       credit mix 10% = 60
+# We don't ask about credit mix, so we never award its 60 points: 900 - 60 = 840.
+START_SCORE = 840
 MIN_SCORE, MAX_SCORE = 300, 900
 SAFE_USAGE = 30      # using more than 30% of the card limit hurts the score
 TARGET_SCORE = 750   # the score we call "loan-ready"
@@ -27,30 +32,29 @@ def card_usage(cards):
 
 # ---------- 1. Score estimate ----------
 def estimate_score(profile, on_time_months=0):
-    """Start at 850 and subtract points for each problem.
+    """Start at 840 and subtract points for each problem.
 
     on_time_months: how many months from now, if every payment is on time.
     """
     usage = card_usage(profile["cards"])
     age_years = profile["credit_age_years"] + on_time_months / 12
 
-    # 40 points per missed payment (max 160). Each on-time month wins back 5.
-    missed = min(profile["missed_payments"] * 40, 160)
-    missed = max(missed - 5 * on_time_months, 0)
+    # Payment history (210): 60 per missed payment, max 180.
+    # Each on-time month wins back 10. Anything overdue right now costs 30 more.
+    missed = min(profile["missed_payments"] * 60, 180)
+    missed = max(missed - 10 * on_time_months, 0)
+    overdue = 30 if profile["overdue_amount"] > 0 else 0
 
-    # 50 points if any payment is overdue right now
-    overdue = 50 if profile["overdue_amount"] > 0 else 0
+    # Card usage (180): 2.5 points for every 1% above 30%
+    high_usage = min(round(max(usage - SAFE_USAGE, 0) * 2.5), 180)
 
-    # 1.5 points for every 1% of card usage above 30%
-    high_usage = round(max(usage - SAFE_USAGE, 0) * 1.5)
-
-    # 10 points per loan/card application in the last 6 months (max 50)
-    applications = min(profile["recent_applications"] * 10, 50)
+    # Applications (60): 15 for each one in the last 6 months
+    applications = min(profile["recent_applications"] * 15, 60)
     if on_time_months >= 6:
         applications = 0
 
-    # New borrowers have less history to judge
-    history = 50 if age_years < 1 else 25 if age_years < 3 else 0
+    # Credit history (90): new borrowers have less history to judge
+    history = 90 if age_years < 1 else 45 if age_years < 3 else 0
 
     reasons = [
         {"key": "missed", "label": "Missed payments", "points": missed},

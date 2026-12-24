@@ -17,9 +17,15 @@ CLEAN = {"cards": [], "missed_payments": 0, "overdue_amount": 0,
 
 
 def test_score():
-    # 850 - 40 missed - 50 overdue - 30 usage (50%) - 20 applications - 25 history
-    assert c.estimate_score(PROFILE)["score"] == 685
-    assert c.estimate_score(CLEAN)["score"] == 850
+    # 840 - 60 missed - 30 overdue - 50 usage (50%) - 30 applications - 45 history
+    assert c.estimate_score(PROFILE)["score"] == 625
+    assert c.estimate_score(CLEAN)["score"] == 840
+
+
+def test_worst_case_is_300():
+    worst = {"cards": [{"name": "A", "limit": 100, "balance": 110, "statement_day": 1}],
+             "missed_payments": 9, "overdue_amount": 1, "recent_applications": 9, "credit_age_years": 0}
+    assert c.estimate_score(worst)["score"] == 300
 
 
 def test_emi_matches_known_value():
@@ -34,7 +40,7 @@ def test_no_extra_cost_when_loan_ready():
 def test_money_goes_to_overdue_then_most_used_card():
     plan = c.split_money(PROFILE, 10000)
     assert [(s["to"], s["pay"]) for s in plan["steps"]] == [("Overdue payment", 3000), ("Card A", 7000)]
-    assert c.estimate_score(plan["after"])["score"] > 685
+    assert c.estimate_score(plan["after"])["score"] > 625
     assert PROFILE["cards"][0]["balance"] == 40000  # original is not changed
 
 
@@ -44,7 +50,7 @@ def test_extra_money_is_left_over():
 
 def test_months_to_ready():
     result = c.months_to_ready(PROFILE, 10000)
-    assert result["timeline"][0] == 685 and result["timeline"][-1] >= 750
+    assert result["timeline"][0] == 625 and result["timeline"][-1] >= 750
     assert c.months_to_ready(CLEAN, 0)["months"] == 0
 
 
