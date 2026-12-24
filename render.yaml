@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: scoresave
+    runtime: python
+    plan: free
+    buildCommand: cd frontend && npm install && npm run build && cd .. && pip install -r backend/requirements.txt
+    startCommand: gunicorn --chdir backend app:app
