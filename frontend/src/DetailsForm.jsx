@@ -1,15 +1,48 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { SectionTitle } from "./Icons";
+import { shortRupees } from "./format";
 
 const NEW_CARD = { name: "", limit: "", balance: "", statement_day: "" };
-const toNumber = (v) => (v === "" ? null : Number(v));
+const CRORE = 10000000;
 
-function Field({ label, hint, value, onChange, ...rest }) {
+// Smallest and largest value for each box, and the name used in its error message
+const CARD_RULES = {
+  limit: ["Card limit", 1000, CRORE, "₹"],
+  balance: ["Amount owed", 0, CRORE, "₹"],
+  statement_day: ["Statement day", 1, 31, ""],
+};
+const FORM_RULES = {
+  missed_payments: ["Missed payments", 0, 36, ""],
+  overdue_amount: ["Overdue amount", 0, CRORE, "₹"],
+  recent_applications: ["Applications", 0, 30, ""],
+  credit_age_years: ["Years", 0, 60, ""],
+  amount: ["Loan amount", 10000, 10 * CRORE, "₹"],
+  years: ["Years", 1, 30, ""],
+};
+
+function findError(value, [name, min, max, sign]) {
+  if (value === "" || value === null) return min > 0 ? "Enter a number." : "Enter a number, or 0 if none.";
+  const show = (n) => sign + n.toLocaleString("en-IN");
+  if (Number(value) < min) return `${name} must be at least ${show(min)}.`;
+  if (Number(value) > max) return `${name} can be at most ${show(max)}.`;
+  return "";
+}
+
+function findErrors(cards, form) {
+  const errors = {};
+  const check = (id, value, rule) => { const e = findError(value, rule); if (e) errors[id] = e; };
+  cards.forEach((card, i) => Object.entries(CARD_RULES).forEach(([key, rule]) => check(`${key}-${i}`, card[key], rule)));
+  Object.entries(FORM_RULES).forEach(([key, rule]) => check(key, form[key], rule));
+  return errors;
+}
+
+function Field({ id, label, hint, error, value, onChange }) {
   return (
     <label className="field">
       <span>{label}</span>
-      <input type="number" inputMode="numeric" min="0" required value={value}
-        onChange={(e) => onChange(e.target.value)} {...rest} />
-      {hint && <small>{hint}</small>}
+      <input type="number" inputMode="decimal" step="any" value={value} aria-invalid={!!error} aria-describedby={`${id}-note`}
+        onChange={(e) => onChange(e.target.value)} />
+      <small id={`${id}-note`} className={error ? "error" : ""}>{error || hint}</small>
     </label>
   );
 }
@@ -17,66 +50,77 @@ function Field({ label, hint, value, onChange, ...rest }) {
 export default function DetailsForm({ initial, onSubmit }) {
   const [cards, setCards] = useState(initial.profile.cards);
   const [form, setForm] = useState({ ...initial.profile, ...initial.loan });
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
 
-  const set = (key) => (value) => setForm({ ...form, [key]: value });
-  const setCard = (index, key) => (value) =>
+  // After a failed submit, go to the first box with a problem
+  useEffect(() => { formRef.current.querySelector('[aria-invalid="true"]')?.focus(); }, [errors]);
+
+  const field = (key) => ({
+    id: key, value: form[key], error: errors[key], onChange: (value) => setForm({ ...form, [key]: value }),
+  });
+  const cardField = (i, key) => ({
+    id: `${key}-${i}`, value: cards[i][key], error: errors[`${key}-${i}`], onChange: (value) => setCard(i, key, value),
+  });
+  const setCard = (index, key, value) =>
     setCards(cards.map((card, i) => (i === index ? { ...card, [key]: value } : card)));
 
   function submit(event) {
     event.preventDefault();
+    const found = findErrors(cards, form);
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+
+    const numbers = (source, rules) => Object.fromEntries(Object.keys(rules).map((key) => [key, Number(source[key])]));
+    const { amount, years, ...record } = numbers(form, FORM_RULES);
     onSubmit({
-      profile: {
-        cards: cards.map((c) => ({
-          name: c.name, limit: toNumber(c.limit), balance: toNumber(c.balance), statement_day: toNumber(c.statement_day),
-        })),
-        missed_payments: toNumber(form.missed_payments),
-        overdue_amount: toNumber(form.overdue_amount),
-        recent_applications: toNumber(form.recent_applications),
-        credit_age_years: toNumber(form.credit_age_years),
-      },
-      loan: { amount: toNumber(form.amount), years: toNumber(form.years) },
+      profile: { cards: cards.map((c) => ({ name: c.name, ...numbers(c, CARD_RULES) })), ...record },
+      loan: { amount, years },
     });
   }
 
   return (
-    <form className="details" onSubmit={submit}>
-      <h2>Your details</h2>
+    <form id="details" className="details" ref={formRef} onSubmit={submit} noValidate>
+      <div>
+        <SectionTitle icon="details">My details</SectionTitle>
+        <p className="lead">Change these to your own numbers, then press Show my plan.</p>
+      </div>
 
       {cards.map((card, i) => (
         <fieldset key={i}>
           <legend>Credit card {i + 1}</legend>
           <label className="field wide">
             <span>Card name</span>
-            <input value={card.name} maxLength="30" placeholder={`Card ${i + 1}`}
-              onChange={(e) => setCard(i, "name")(e.target.value)} />
+            <input value={card.name} maxLength="30" placeholder={`Card ${i + 1}`} onChange={(e) => setCard(i, "name", e.target.value)} />
           </label>
-          <Field label="Limit (₹)" min="1000" value={card.limit} onChange={setCard(i, "limit")} />
-          <Field label="Balance (₹)" value={card.balance} onChange={setCard(i, "balance")} />
-          <Field label="Statement day" min="1" max="31" value={card.statement_day} onChange={setCard(i, "statement_day")} />
-          <button type="button" className="text-button" onClick={() => setCards(cards.filter((_, n) => n !== i))}>
+          <Field label="Card limit (₹)" hint="The most you can spend" {...cardField(i, "limit")} />
+          <Field label="You owe now (₹)" hint="Unpaid balance today" {...cardField(i, "balance")} />
+          <Field label="Statement day" hint="Day your bill is made, 1 to 31" {...cardField(i, "statement_day")} />
+          <button type="button" className="text-button" onClick={() => { setErrors({}); setCards(cards.filter((_, n) => n !== i)); }}>
             Remove card
           </button>
         </fieldset>
       ))}
       {cards.length < 5 && (
-        <button type="button" className="text-button" onClick={() => setCards([...cards, NEW_CARD])}>Add a card</button>
+        <button type="button" className="secondary add-card" onClick={() => setCards([...cards, NEW_CARD])}>+ Add a card</button>
       )}
 
       <fieldset>
-        <legend>Your credit record</legend>
-        <Field label="Missed payments" hint="In the last 2 years" max="36" value={form.missed_payments} onChange={set("missed_payments")} />
-        <Field label="Overdue now (₹)" hint="0 if nothing is late" value={form.overdue_amount} onChange={set("overdue_amount")} />
-        <Field label="Applications" hint="Loans or cards, last 6 months" max="30" value={form.recent_applications} onChange={set("recent_applications")} />
-        <Field label="Credit history" hint="Years since your first card or loan" max="60" step="any" value={form.credit_age_years} onChange={set("credit_age_years")} />
+        <legend>My payment record</legend>
+        <Field label="Missed payments" hint="How many, in the last 2 years" {...field("missed_payments")} />
+        <Field label="Overdue now (₹)" hint="Late and still unpaid. 0 if none" {...field("overdue_amount")} />
+        <Field label="Applications" hint="Loans or cards you applied for in the last 6 months" {...field("recent_applications")} />
+        <Field label="Years using credit" hint="Since your first card or loan" {...field("credit_age_years")} />
       </fieldset>
 
       <fieldset>
-        <legend>The home loan you want</legend>
-        <Field label="Amount (₹)" min="10000" value={form.amount} onChange={set("amount")} />
-        <Field label="Years" min="1" max="30" value={form.years} onChange={set("years")} />
+        <legend>The home loan I want</legend>
+        <Field label="Loan amount (₹)" hint={form.amount > 0 && shortRupees(Number(form.amount))} {...field("amount")} />
+        <Field label="Years to repay" hint="1 to 30" {...field("years")} />
       </fieldset>
 
       <button className="primary">Show my plan</button>
+      {Object.keys(errors).length > 0 && <p className="error" role="alert">Fix the boxes marked in red, then try again.</p>}
     </form>
   );
 }

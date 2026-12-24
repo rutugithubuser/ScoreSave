@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { getPlan } from "./api";
+import { getPlan, getSavedPlan, wakeDatabase } from "./api";
+import TopBar from "./TopBar";
+import Hero from "./Hero";
 import DetailsForm from "./DetailsForm";
-import Passbook from "./Passbook";
+import ScoreReasons from "./ScoreReasons";
 import MoneyPlan from "./MoneyPlan";
 import WhatIf from "./WhatIf";
 import PayDates from "./PayDates";
-import { shortRupees } from "./format";
+import SavePlan from "./SavePlan";
 
 // Example person, so the page is useful before anything is typed
 const SAMPLE = {
@@ -22,13 +24,27 @@ const SAMPLE = {
   loan: { amount: 5000000, years: 20 },
 };
 
+const codeInLink = () => new URLSearchParams(window.location.search).get("plan");
+
 export default function App() {
   const [details, setDetails] = useState(SAMPLE);
   const [money, setMoney] = useState(10000);
   const [plan, setPlan] = useState(null);
   const [error, setError] = useState("");
-  const results = useRef(null);
-  const isSample = details === SAMPLE;
+  const [saved, setSaved] = useState(null); // { code, view_code, can_edit, checkins }
+  const [formKey, setFormKey] = useState(0); // changes when a saved plan fills the form
+  const [linkError, setLinkError] = useState("");
+  const top = useRef(null);
+  const viewOnly = saved !== null && !saved.can_edit;
+
+  // If the link has ?plan=..., open that saved plan
+  useEffect(() => {
+    const code = codeInLink();
+    if (!code) return void wakeDatabase();
+    getSavedPlan(code)
+      .then((data) => { setSaved(data); setDetails(data.checkins[0].details); setFormKey(1); })
+      .catch((e) => setLinkError(`${e.message} Showing an example instead.`));
+  }, []);
 
   // Ask the API for a new plan whenever the details or the money change
   useEffect(() => {
@@ -43,65 +59,46 @@ export default function App() {
 
   function showPlan(newDetails) {
     setDetails(newDetails);
-    results.current?.scrollIntoView({ block: "start" });
+    top.current?.scrollIntoView();
+  }
+
+  function changeSaved(newSaved) {
+    setSaved(newSaved);
+    window.history.replaceState(null, "", newSaved ? `?plan=${newSaved.code}` : window.location.pathname);
   }
 
   return (
     <>
-      <header className="cover">
-        <p className="brand">ScoreSave</p>
-        <h1>See what your credit score costs you. Then fix it.</h1>
-      </header>
+      <TopBar viewOnly={viewOnly} />
+      <div ref={top}>
+        <Hero plan={plan} loan={details.loan} isSample={details === SAMPLE} />
+      </div>
+      <main className={viewOnly ? "one-column" : ""}>
+        {viewOnly
+          ? <p className="view-only">This is a shared plan. You can look, but not change it. <a href="/">Make my own plan</a></p>
+          : <DetailsForm key={formKey} initial={details} onSubmit={showPlan} />}
 
-      <main>
-        <DetailsForm initial={SAMPLE} onSubmit={showPlan} />
-
-        <div className="results" ref={results}>
+        <div className="results">
+          {linkError && <p className="error" role="alert">{linkError}</p>}
           {error && <p className="error" role="alert">{error}</p>}
-          {!plan && !error && <p className="loading">Working out your plan…</p>}
           {plan && (
             <>
-              <section className="answer" aria-live="polite">
-                {isSample && <p className="sample">This is an example person. Fill in your details to see your own plan.</p>}
-                <Headline plan={plan} loan={details.loan} />
-              </section>
-              <Passbook plan={plan} />
+              <ScoreReasons plan={plan} />
               <MoneyPlan plan={plan} money={money} onMoney={setMoney} />
               <WhatIf key={JSON.stringify(details)} details={details} plan={plan} />
               <PayDates dates={plan.pay_dates} />
-              <p className="fine-print">
-                These are estimates, not your real CIBIL score. CIBIL does not publish its formula, and real scores can
-                take longer to change. Interest rates are examples based on SBI home loan rates from November 2026;
-                rates below a score of 650 are assumed. Nothing you type here is stored.
-              </p>
+              <SavePlan details={details} plan={plan} viewOnly={viewOnly} saved={saved} onChange={changeSaved} />
             </>
           )}
         </div>
       </main>
-    </>
-  );
-}
-
-function Headline({ plan, loan }) {
-  const { score, cost } = plan;
-  if (cost.extra_total === 0) {
-    return (
-      <>
-        <h2>At {score}, you are loan-ready.</h2>
-        <p>You should already get close to the best rates, around {cost.best_rate}%. Keep paying on time.</p>
-      </>
-    );
-  }
-  return (
-    <>
-      <h2>
-        At {score}, a {shortRupees(loan.amount)} home loan costs you {shortRupees(cost.extra_total)} extra.
-      </h2>
-      <p>
-        That is {cost.rate}% interest instead of {cost.best_rate}% over {loan.years} years, or{" "}
-        {shortRupees(cost.emi - cost.best_emi)} more in every EMI.
-        {score < 650 && " Many banks may also reject a loan at this score."}
-      </p>
+      <footer>
+        <p>
+          These are estimates, not your real CIBIL score. CIBIL does not publish its formula, and real scores can take
+          longer to change. Interest rates are examples based on SBI home loan rates from November 2026; rates below a
+          score of 650 are assumed. Nothing is stored unless you save your plan.
+        </p>
+      </footer>
     </>
   );
 }
